@@ -81,6 +81,13 @@ class RequestError(Enum):
 class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersData]):
     """Circles & Members data update coordinator."""
 
+    @property
+    def quota_guard_sessions(self):
+        """Offer this coordinator's owned account sessions for request counting."""
+        return tuple(
+            data.session for data in self._acct_data.values() if not data.session.closed
+        )
+
     config_entry: L360ConfigEntry
     _bg_update_task: asyncio.Task | None = None
     _fg_update_task: asyncio.Task | None = None
@@ -815,6 +822,11 @@ class L360Coordinators:
 
     coordinator: CirclesMembersDataUpdateCoordinator
     mem_coordinator: dict[MemberID, MemberDataUpdateCoordinator]
+
+    @property
+    def quota_guard_sessions(self):
+        """Public opt-in interface, without exposing account metadata."""
+        return self.coordinator.quota_guard_sessions
 
 
 L360ConfigEntry = ConfigEntry[L360Coordinators]
