@@ -32,6 +32,7 @@ from .coordinator import (
     MemberDataUpdateCoordinator,
 )
 from .helpers import Life360Store, MemberID
+from .items import ItemsDataUpdateCoordinator
 
 # Needed only if setup or async_setup exists.
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -87,6 +88,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: L360ConfigEntry) -> bool
     await coordinator.async_config_entry_first_refresh()
     mem_coordinator: dict[MemberID, MemberDataUpdateCoordinator] = {}
     entry.runtime_data = L360Coordinators(coordinator, mem_coordinator)
+    items_coordinator = ItemsDataUpdateCoordinator(hass, entry)
+    entry.runtime_data.items_coordinator = items_coordinator
 
     # TODO: Should this hold a lock to make sure one update finishes before another can
     #       start?
@@ -111,6 +114,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: L360ConfigEntry) -> bool
     @callback
     def process_data() -> None:
         """Process Members."""
+        items_coordinator.circles_updated()
         entry.async_create_background_task(
             hass, async_process_data(), "Process Members"
         )
@@ -133,6 +137,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: L360ConfigEntry) -> boo
     # them a chance to shutdown the background tasks themselves.
     await asyncio.gather(
         entry.runtime_data.coordinator.async_shutdown(),
+        entry.runtime_data.items_coordinator.async_shutdown(),
         *(
             mem_crd.async_shutdown()
             for mem_crd in entry.runtime_data.mem_coordinator.values()

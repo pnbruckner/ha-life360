@@ -205,3 +205,7 @@ Can be used to request a location update for one or more Members.
 Once this service is called, the Member's location will typically be updated every five seconds for about one minute.
 The service takes one parameters, `entity_id`, which can be a single entity ID, a list of entity ID's, or the word "all" (which means all Life360 trackers.)
 The use of the `target` parameter should also work.
+
+## Tile trackers (experimental)
+
+Tiles activated in Life360 appear as `device_tracker` entities, updated every five minutes, with `category`, `battery` and `last_seen` attributes. This uses undocumented Life360 endpoints, which may change without notice. A Tile that Life360 has no location for shows as unknown.

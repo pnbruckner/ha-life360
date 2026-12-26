@@ -20,6 +20,7 @@ from homeassistant.const import (
     UnitOfSpeed,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -39,6 +40,7 @@ from .const import (
     ATTR_SPEED,
     ATTR_WIFI_ON,
     ATTRIBUTION,
+    DOMAIN,
     SIGNAL_MEMBERS_CHANGED,
     SIGNAL_UPDATE_LOCATION,
     STATE_DRIVING,
@@ -46,6 +48,7 @@ from .const import (
 from .coordinator import L360ConfigEntry, MemberDataUpdateCoordinator
 from .entity import member_device_info
 from .helpers import ConfigOptions, MemberData, MemberID, NoLocReason
+from .items import ItemsDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,6 +102,21 @@ async def async_setup_entry(
                 if entity_id == ENTITY_MATCH_ALL or entity.entity_id in entity_id
             )
         )
+
+    items_coordinator = entry.runtime_data.items_coordinator
+    item_ids: set[str] = set()
+
+    @callback
+    def add_items() -> None:
+        """Add a tracker for each new Item."""
+        if new_ids := set(items_coordinator.data) - item_ids:
+            item_ids.update(new_ids)
+            async_add_entities(
+                Life360ItemTracker(items_coordinator, item_id) for item_id in new_ids
+            )
+
+    entry.async_on_unload(items_coordinator.async_add_listener(add_items))
+    add_items()
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_MEMBERS_CHANGED, async_process_data)
@@ -422,3 +440,56 @@ class Life360DeviceTracker(
 
         # Re-process current data.
         self._handle_coordinator_update(config_changed=True)
+
+
+class Life360ItemTracker(CoordinatorEntity[ItemsDataUpdateCoordinator], TrackerEntity):
+    """Life360 Item (Tile) tracker."""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_has_entity_name = True
+    _attr_name = None
+
+    def __init__(self, coordinator: ItemsDataUpdateCoordinator, item_id: str) -> None:
+        """Initialize."""
+        super().__init__(coordinator)
+        self._item_id = item_id
+        self._attr_unique_id = f"item-{item_id}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"item-{item_id}")},
+            name=coordinator.data[item_id].name,
+            manufacturer="Tile",
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return if the Item is still in the account."""
+        return super().available and self._item_id in self.coordinator.data
+
+    @property
+    def latitude(self) -> float | None:
+        """Return latitude."""
+        item = self.coordinator.data.get(self._item_id)
+        return item.latitude if item else None
+
+    @property
+    def longitude(self) -> float | None:
+        """Return longitude."""
+        item = self.coordinator.data.get(self._item_id)
+        return item.longitude if item else None
+
+    @property
+    def location_accuracy(self) -> float:
+        """Return accuracy, assumed to be in meters."""
+        item = self.coordinator.data.get(self._item_id)
+        return item.accuracy if item else 0
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, Any] | None:
+        """Return Item details."""
+        if not (item := self.coordinator.data.get(self._item_id)):
+            return None
+        return {
+            "category": item.category,
+            "battery": item.battery,
+            ATTR_LAST_SEEN: item.last_seen,
+        }

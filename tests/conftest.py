@@ -5,7 +5,7 @@ from functools import partial
 import secrets
 import string
 from typing import Any, cast
-from unittest.mock import MagicMock, NonCallableMagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, NonCallableMagicMock, patch
 
 from aiohttp import ClientSession
 from life360 import Life360
@@ -113,4 +113,13 @@ def MockLife360(request: pytest.FixtureRequest) -> Generator[MagicMock]:
     with patch("custom_components.life360.helpers.Life360", autospec=True) as mock:
         mock.side_effect = partial(new_api, mock)
         mock.apis = []
+        yield mock
+
+
+@pytest.fixture(autouse=True)
+def no_item_requests():
+    """Keep tests that aren't about Items off the network."""
+    with patch(
+        "custom_components.life360.items._get", AsyncMock(return_value=[])
+    ) as mock:
         yield mock

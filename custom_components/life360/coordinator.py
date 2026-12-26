@@ -1,15 +1,17 @@
 """DataUpdateCoordinator for the Life360 integration."""
 
+from __future__ import annotations
+
 import asyncio
 from collections.abc import Callable, Coroutine, Iterable
 from contextlib import suppress
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from functools import partial
 import logging
 from math import ceil
-from typing import Any, TypeVar, TypeVarTuple, cast, override
+from typing import TYPE_CHECKING, Any, TypeVar, TypeVarTuple, cast, override
 
 from aiohttp import ClientSession
 from life360 import Life360Error, LoginError, NotFound, NotModified, RateLimited
@@ -45,6 +47,9 @@ from .helpers import (
     NoLocReason,
     get_session,
 )
+
+if TYPE_CHECKING:
+    from .items import ItemsDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -702,6 +707,14 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
+    def account_sessions(self) -> list[tuple[AccountID, ClientSession, str]]:
+        """Return (ID, session, authorization) for each usable account."""
+        return [
+            (aid, acct.session, acct.api.authorization)
+            for aid, acct in self._acct_data.items()
+            if acct.api.authorization and not acct.failed.is_set()
+        ]
+
     def _create_acct_data(self, aids: Iterable[AccountID]) -> None:
         """Create data needed for each specified Life360 account."""
         for idx, aid in enumerate(aids):
@@ -815,6 +828,7 @@ class L360Coordinators:
 
     coordinator: CirclesMembersDataUpdateCoordinator
     mem_coordinator: dict[MemberID, MemberDataUpdateCoordinator]
+    items_coordinator: ItemsDataUpdateCoordinator = field(init=False)
 
 
 L360ConfigEntry = ConfigEntry[L360Coordinators]
