@@ -180,6 +180,12 @@ class LocationDetails:
     longitude: float
     place: str | list[str] | None
     speed: float  # mph
+    # Optional metadata returned on some accounts/tiers; defaults keep restore
+    # state backwards compatible with earlier versions.
+    in_transit: bool | None = None
+    place_type: str | None = None
+    user_activity: str | None = None
+    trip_id: str | None = None
 
     @staticmethod
     def to_datetime(value: Any) -> datetime:
@@ -214,6 +220,10 @@ class LocationDetails:
             restored["longitude"],
             restored["place"],
             restored["speed"],
+            restored.get("in_transit"),
+            restored.get("place_type"),
+            restored.get("user_activity"),
+            restored.get("trip_id"),
         )
 
     @classmethod
@@ -225,6 +235,15 @@ class LocationDetails:
             address: str | None = f"{address1}, {address2}"
         else:
             address = address1 or address2
+
+        # Optional fields may be absent or None depending on account tier.
+        raw_in_transit = raw_loc.get("inTransit")
+        try:
+            in_transit: bool | None = (
+                bool(int(raw_in_transit)) if raw_in_transit is not None else None
+            )
+        except (TypeError, ValueError):
+            in_transit = None
 
         return cls(
             address,
@@ -243,6 +262,10 @@ class LocationDetails:
             float(raw_loc["longitude"]),
             raw_loc["name"] or None,
             round(max(0, float(raw_loc["speed"]) * SPEED_FACTOR_MPH), SPEED_DIGITS),
+            in_transit,
+            raw_loc.get("placeType") or None,
+            raw_loc.get("userActivity") or None,
+            raw_loc.get("tripId") or None,
         )
 
 

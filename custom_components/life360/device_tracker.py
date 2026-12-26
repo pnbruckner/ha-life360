@@ -33,10 +33,14 @@ from .const import (
     ATTR_AT_LOC_SINCE,
     ATTR_DRIVING,
     ATTR_IGNORED_UPDATE_REASONS,
+    ATTR_IN_TRANSIT,
     ATTR_LAST_SEEN,
     ATTR_PLACE,
+    ATTR_PLACE_TYPE,
     ATTR_REASON,
     ATTR_SPEED,
+    ATTR_TRIP_ID,
+    ATTR_USER_ACTIVITY,
     ATTR_WIFI_ON,
     ATTRIBUTION,
     SIGNAL_MEMBERS_CHANGED,
@@ -270,6 +274,14 @@ class Life360DeviceTracker(
                 ATTR_SPEED: speed,
                 ATTR_WIFI_ON: self._data.loc.wifi_on,
             }
+            if (in_transit := self._data.loc.details.in_transit) is not None:
+                attrs[ATTR_IN_TRANSIT] = in_transit
+            if place_type := self._data.loc.details.place_type:
+                attrs[ATTR_PLACE_TYPE] = place_type
+            if user_activity := self._data.loc.details.user_activity:
+                attrs[ATTR_USER_ACTIVITY] = user_activity
+            if trip_id := self._data.loc.details.trip_id:
+                attrs[ATTR_TRIP_ID] = trip_id
             if self._ignored_update_reasons:
                 attrs[ATTR_IGNORED_UPDATE_REASONS] = self._ignored_update_reasons
             return attrs
