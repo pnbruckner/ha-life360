@@ -38,13 +38,8 @@ CONF_VERBOSITY = "verbosity"
 
 # Member request type used by the Life360 app's "Ring My Phone" feature.
 REQUEST_RING_PHONE = "findPhone"
-# Text, in lower case, used by the server to explain why it refused the request.
-RING_CRITICAL_ALERTS_OFF = (
-    "critical alerts turned off",
-    "find-phone-critical-alerts-off",
-)
-RING_DISABLED = "disabled find phone for this circle"
-RING_LIMIT_REACHED = "reached the find phone limit"
+# Value of "error-code" in the response when no more rings are allowed for now.
+ERROR_CODE_RING_LIMIT = "find-phone-daily-limit"
 
 SERVICE_UPDATE_LOCATION = "update_location"
 

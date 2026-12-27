@@ -80,19 +80,24 @@ async def test_largest_circle_first() -> None:
 @pytest.mark.parametrize(
     ("status", "text", "attempts", "match"),
     [
-        (400, "You have reached the Find Phone limit", 1, "limit"),
+        (
+            400,
+            '{"errorMessage":"Du har n\\u00e5tt gr\\u00e4nsen","status":400,'
+            '"error-code":"find-phone-daily-limit"}',
+            1,
+            "limit",
+        ),
         (429, "", 1, "limit"),
-        (400, "User has Critical Alerts turned off", 1, "Critical Alerts"),
-        (400, '{"code":"find-phone-critical-alerts-off"}', 1, "Critical Alerts"),
-        (400, "User disabled Find Phone for this circle", 2, "does not allow"),
-        (400, "something else", 1, "error 400"),
-        (403, "", 2, "refused"),
-        (404, "", 2, "refused"),
+        (400, '{"errorMessage":"Not allowed","error-code":"x"}', 2, "Not allowed"),
+        (400, "not json", 2, "error 400"),
+        (400, "[]", 2, "error 400"),
+        (403, "", 2, "error 403"),
+        (404, "", 2, "error 404"),
         (500, "", 1, "error 500"),
     ],
 )
 async def test_refused(status: int, text: str, attempts: int, match: str) -> None:
-    """Test reason is given, and only account or Circle specific ones move on."""
+    """Test reason is given, and only definite refusals move on to next account."""
     session = _session(status, text)
     with pytest.raises(HomeAssistantError, match=f"Anna.*{match}"):
         await _ring(_coordinator(session, ("a", "b")))
