@@ -1,15 +1,15 @@
-"""Test Life360 ring buttons' coordinator method."""
+"""Test Life360 button.py module."""
 
 import asyncio
 from itertools import repeat
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import ClientConnectionError
 from custom_components.life360.config_flow import Life360ConfigFlow
 from custom_components.life360.const import DOMAIN
 from custom_components.life360.coordinator import CirclesMembersDataUpdateCoordinator
 from custom_components.life360.helpers import CircleData, MemberDetails
-from life360 import CommError, Life360Error, LoginError, NotFound, RateLimited
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -20,75 +20,93 @@ from homeassistant.setup import async_setup_component
 from .test_init import cfg_options, cir1, mem1  # noqa: TID251
 
 
-def _coordinator(aids: list[str]) -> SimpleNamespace:
+def _session(status: int = 200, text: str = "{}") -> MagicMock:
+    """Return mock session whose post method gives specified response."""
+    session = MagicMock()
+    session.post.return_value.__aenter__.return_value = SimpleNamespace(
+        ok=status < 400, status=status, text=AsyncMock(return_value=text)
+    )
+    return session
+
+
+def _coordinator(session: MagicMock, aids: tuple[str, ...] = ("a",)) -> SimpleNamespace:
     """Return minimal stand-in for coordinator."""
     return SimpleNamespace(
         data=SimpleNamespace(
             mem_details={"mid": MemberDetails("Anna")},
-            circles={"cid": CircleData("Home", dict.fromkeys(aids), {"mid"})},
+            circles={"cid": CircleData("Home", set(aids), {"mid"})},
         ),
         mem_circles={"mid": {"cid"}},
         _acct_data={
-            aid: SimpleNamespace(session=None, api=MagicMock(), failed=asyncio.Event())
+            aid: SimpleNamespace(
+                session=session,
+                api=SimpleNamespace(authorization="Bearer x"),
+                failed=asyncio.Event(),
+            )
             for aid in aids
         },
     )
-
-
-def _requests(mock: MagicMock) -> list:
-    return [
-        call.args
-        for api in mock.apis
-        for call in api.send_circle_member_request.mock_calls
-    ]
 
 
 async def _ring(crd: SimpleNamespace) -> None:
     await CirclesMembersDataUpdateCoordinator.ring_member_phone(crd, "mid")
 
 
-async def test_request(MockLife360: MagicMock) -> None:
-    """Test one request of correct type is sent, without library retries."""
-    await _ring(_coordinator(["a", "b"]))
-    assert _requests(MockLife360) == [("cid", "mid", {"type": "findPhone"})]
-    assert MockLife360.mock_calls[0].args[1] == 0
+def _assert_one_ring(session: MagicMock, cid: str, mid: str) -> None:
+    """Check that exactly one correct request was made."""
+    session.post.assert_called_once()
+    call = session.post.call_args
+    assert call.args[0].endswith(f"/v3/circles/{cid}/members/{mid}/request")
+    assert call.kwargs["data"] == {"type": "findPhone"}
 
 
-async def test_largest_circle_first(MockLife360: MagicMock) -> None:
+async def test_request() -> None:
+    """Test only one request is sent, even with more than one account."""
+    session = _session()
+    await _ring(_coordinator(session, ("a", "b")))
+    _assert_one_ring(session, "cid", "mid")
+
+
+async def test_largest_circle_first() -> None:
     """Test largest Circle is used when Member is in more than one."""
-    crd = _coordinator(["a"])
+    session = _session()
+    crd = _coordinator(session)
     crd.data.circles["big"] = CircleData("Family", {"a"}, {"mid", "mid2"})
     crd.mem_circles["mid"] = ["cid", "big"]
     await _ring(crd)
-    assert _requests(MockLife360) == [("big", "mid", {"type": "findPhone"})]
+    _assert_one_ring(session, "big", "mid")
 
 
 @pytest.mark.parametrize(
-    ("exc", "attempts", "raises"),
+    ("status", "text", "attempts", "match"),
     [
-        (CommError("x", 500), 1, True),
-        (RateLimited("x", 60), 1, True),
-        (LoginError("x"), 2, True),
-        (NotFound("x"), 2, True),
-        (Life360Error("not json"), 1, False),
+        (400, "You have reached the Find Phone limit", 1, "limit"),
+        (429, "", 1, "limit"),
+        (400, "User has Critical Alerts turned off", 1, "Critical Alerts"),
+        (400, '{"code":"find-phone-critical-alerts-off"}', 1, "Critical Alerts"),
+        (400, "User disabled Find Phone for this circle", 2, "does not allow"),
+        (400, "something else", 1, "error 400"),
+        (403, "", 2, "refused"),
+        (404, "", 2, "refused"),
+        (500, "", 1, "error 500"),
     ],
 )
-async def test_errors(MockLife360: MagicMock, exc, attempts: int, raises: bool) -> None:
-    """Test only definite refusals move on to next account."""
-    new_api = MockLife360.side_effect
+async def test_refused(status: int, text: str, attempts: int, match: str) -> None:
+    """Test reason is given, and only account or Circle specific ones move on."""
+    session = _session(status, text)
+    with pytest.raises(HomeAssistantError, match=f"Anna.*{match}"):
+        await _ring(_coordinator(session, ("a", "b")))
+    assert session.post.call_count == attempts
 
-    def failing_api(*args, **kwargs):
-        api = new_api(*args, **kwargs)
-        api.send_circle_member_request.side_effect = exc
-        return api
 
-    MockLife360.side_effect = failing_api
-    if raises:
-        with pytest.raises(HomeAssistantError, match="Anna"):
-            await _ring(_coordinator(["a", "b"]))
-    else:
-        await _ring(_coordinator(["a", "b"]))
-    assert len(_requests(MockLife360)) == attempts
+@pytest.mark.parametrize("exc", [ClientConnectionError(), TimeoutError()])
+async def test_comm_error(exc: Exception) -> None:
+    """Test request is not retried after communication error."""
+    session = _session()
+    session.post.return_value.__aenter__.side_effect = exc
+    with pytest.raises(HomeAssistantError, match="communicating"):
+        await _ring(_coordinator(session, ("a", "b")))
+    assert session.post.call_count == 1
 
 
 @pytest.mark.parametrize(
@@ -112,16 +130,20 @@ async def test_button(hass: HomeAssistant, MockLife360: MagicMock) -> None:
         options=cfg_options(1, verbosity=3),
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
+    session = _session()
+    with patch(
+        "custom_components.life360.coordinator.get_session", return_value=session
+    ):
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+        await asyncio.sleep(0.1)
+        await hass.async_block_till_done()
 
-    assert _requests(MockLife360) == []
+    session.post.assert_not_called()
     assert len(hass.states.async_entity_ids("button")) == 1
     entity_id = "button.life360_first1_last1_ring_phone"
     assert hass.states.get(entity_id)
     await hass.services.async_call(
         "button", "press", {"entity_id": entity_id}, blocking=True
     )
-    assert _requests(MockLife360) == [("cid1", "mid1", {"type": "findPhone"})]
+    _assert_one_ring(session, "cid1", "mid1")

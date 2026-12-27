@@ -7,12 +7,14 @@ from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import partial
+from http import HTTPStatus
 import logging
 from math import ceil
 from typing import Any, TypeVar, TypeVarTuple, cast, override
 
-from aiohttp import ClientSession
+from aiohttp import ClientError, ClientSession
 from life360 import Life360Error, LoginError, NotFound, NotModified, RateLimited
+from life360.const import HOST, USER_AGENT
 from propcache.api import cached_property
 
 from homeassistant.config_entries import ConfigEntry
@@ -31,6 +33,9 @@ from .const import (
     LTD_LOGIN_ERROR_RETRY_DELAY,
     MAX_LTD_LOGIN_ERROR_RETRIES,
     REQUEST_RING_PHONE,
+    RING_CRITICAL_ALERTS_OFF,
+    RING_DISABLED,
+    RING_LIMIT_REACHED,
     SIGNAL_ACCT_STATUS,
     UPDATE_INTERVAL,
 )
@@ -173,8 +178,9 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
         """Ring Member's phone.
 
         Life360 only allows a few rings per day, and a late ring would be confusing, so
-        never retry a request that might have been accepted. That rules out _request &
-        the account's normal API object, since they both retry.
+        never retry a request that might have been accepted. Also, the reason a request
+        was refused is only in the body of the response, which the life360 package does
+        not provide. So make the request directly.
         """
         if mid not in self.data.mem_details:
             raise HomeAssistantError("Member is no longer available")
@@ -191,34 +197,51 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
                 acct = self._acct_data.get(aid)
                 if acct is None or acct.failed.is_set():
                     continue
-                api = helpers.Life360(
-                    acct.session,
-                    0,
-                    acct.api.authorization,
-                    name=acct.api.name,
-                    verbosity=acct.api.verbosity,
-                )
                 try:
-                    await api.send_circle_member_request(
-                        cid, mid, {"type": REQUEST_RING_PHONE}
-                    )
-                except (LoginError, NotFound) as exc:
-                    # Definitely refused, so safe to try another Circle or account.
-                    reason = str(exc)
-                    continue
-                except Life360Error as exc:
-                    if type(exc) is Life360Error:
-                        # Accepted, but response was not JSON.
-                        _LOGGER.debug("Unexpected response to ring request: %s", exc)
-                        return
-                    if isinstance(exc, RateLimited):
-                        reason = f"limit reached, try again later ({exc})"
-                    else:
-                        reason = str(exc)
+                    async with acct.session.post(
+                        f"https://{HOST}/v3/circles/{cid}/members/{mid}/request",
+                        data={"type": REQUEST_RING_PHONE},
+                        headers={
+                            "accept": "application/json",
+                            "authorization": cast(str, acct.api.authorization),
+                            "user-agent": USER_AGENT,
+                        },
+                    ) as resp:
+                        if resp.ok:
+                            return
+                        status = resp.status
+                        text = (await resp.text()).lower()
+                except (ClientError, TimeoutError) as exc:
                     raise HomeAssistantError(
-                        f"Could not ring phone of {name}: {reason}"
+                        f"Could not ring phone of {name}: "
+                        f"error communicating with Life360 ({type(exc).__name__})"
                     ) from exc
-                return
+
+                _LOGGER.debug("Ring request refused: %i: %s", status, text)
+                if status == HTTPStatus.TOO_MANY_REQUESTS or RING_LIMIT_REACHED in text:
+                    raise HomeAssistantError(
+                        f"Could not ring phone of {name}: "
+                        "Life360's limit for ringing phones has been reached, "
+                        "which can take up to 24 hours to reset"
+                    )
+                if any(msg in text for msg in RING_CRITICAL_ALERTS_OFF):
+                    raise HomeAssistantError(
+                        f"Could not ring phone of {name}: "
+                        "Critical Alerts are turned off for Life360 on the phone"
+                    )
+                if RING_DISABLED in text:
+                    reason = "Member does not allow their phone to be rung"
+                elif status in (
+                    HTTPStatus.UNAUTHORIZED,
+                    HTTPStatus.FORBIDDEN,
+                    HTTPStatus.NOT_FOUND,
+                ):
+                    reason = f"Life360 refused the request ({status})"
+                else:
+                    raise HomeAssistantError(
+                        f"Could not ring phone of {name}: Life360 error {status}"
+                    )
+                # Refused for this Circle or account, so safe to try another.
 
         raise HomeAssistantError(f"Could not ring phone of {name}: {reason}")
 

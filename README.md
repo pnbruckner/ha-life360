@@ -175,7 +175,7 @@ A button, `button.life360_NAME_ring_phone`, is created for each Member. It uses 
 
 See Life360's help article, [Ring My Phone in the Life360 app](https://support.life360.com/hc/en-us/articles/45793582429079-Ring-My-Phone-in-the-Life360-app), for the current limit (three times in 24 hours at the time of writing), what is required on the phone, and how Members can choose who is allowed to ring them.
 
-A request is never retried automatically, so a phone will not start ringing long after the button was pressed. If the request fails, an error is shown.
+A request is never retried automatically, so a phone will not start ringing long after the button was pressed. If the request fails, an error is shown, including if the limit has been reached.
 
 ## Services
 
