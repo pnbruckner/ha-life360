@@ -167,6 +167,20 @@ You can put whatever you want in the "Account identifier" box.
 
 This custom integration supports HomeAssistant versions 2026.7 or newer.
 
+## Ring a Member's Phone
+
+Two buttons are created for each Member. They use the Life360 app's "Ring My Phone" feature, which can ring a phone even if it is on silent.
+
+- `button.life360_NAME_ring_phone` starts ringing the phone
+- `button.life360_NAME_stop_ringing_phone` stops it
+
+Things to be aware of:
+
+- Life360 limits how many times phones can be rung. At the time of writing that is three times in 24 hours, across all Circles. Canceled rings do not count.
+- The phone needs a recent version of the Life360 app with all permissions enabled. See [Life360's help article](https://support.life360.com/hc/en-us/articles/45793582429079-Ring-My-Phone-in-the-Life360-app).
+- Members can choose in the Life360 app who is allowed to ring their phone.
+- A request is never retried automatically, so a phone will not start ringing long after the button was pressed. If the request fails, an error is shown.
+
 ## Services
 
 ### `life360.update_location`
