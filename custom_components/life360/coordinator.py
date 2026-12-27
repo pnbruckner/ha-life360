@@ -31,7 +31,6 @@ from .const import (
     LTD_LOGIN_ERROR_RETRY_DELAY,
     MAX_LTD_LOGIN_ERROR_RETRIES,
     REQUEST_RING_PHONE,
-    REQUEST_STOP_RINGING_PHONE,
     SIGNAL_ACCT_STATUS,
     UPDATE_INTERVAL,
 )
@@ -170,8 +169,8 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
 
         _LOGGER.error("Could not update location of %s", name)
 
-    async def ring_member_phone(self, mid: MemberID, *, stop: bool = False) -> None:
-        """Start or stop ringing Member's phone.
+    async def ring_member_phone(self, mid: MemberID) -> None:
+        """Ring Member's phone.
 
         Life360 only allows a few rings per day, and a late ring would be confusing, so
         never retry a request that might have been accepted. That rules out _request &
@@ -180,8 +179,6 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
         if mid not in self.data.mem_details:
             raise HomeAssistantError("Member is no longer available")
         name = self.data.mem_details[mid].name
-        action = "stop ringing" if stop else "ring"
-        request = {"type": REQUEST_STOP_RINGING_PHONE if stop else REQUEST_RING_PHONE}
 
         reason = "no enabled account can access Member"
         # Start with the largest Circle, since a Member might also be alone in one.
@@ -202,7 +199,9 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
                     verbosity=acct.api.verbosity,
                 )
                 try:
-                    await api.send_circle_member_request(cid, mid, request)
+                    await api.send_circle_member_request(
+                        cid, mid, {"type": REQUEST_RING_PHONE}
+                    )
                 except (LoginError, NotFound) as exc:
                     # Definitely refused, so safe to try another Circle or account.
                     reason = str(exc)
@@ -210,18 +209,18 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
                 except Life360Error as exc:
                     if type(exc) is Life360Error:
                         # Accepted, but response was not JSON.
-                        _LOGGER.debug("Unexpected response to %s: %s", action, exc)
+                        _LOGGER.debug("Unexpected response to ring request: %s", exc)
                         return
                     if isinstance(exc, RateLimited):
                         reason = f"limit reached, try again later ({exc})"
                     else:
                         reason = str(exc)
                     raise HomeAssistantError(
-                        f"Could not {action} phone of {name}: {reason}"
+                        f"Could not ring phone of {name}: {reason}"
                     ) from exc
                 return
 
-        raise HomeAssistantError(f"Could not {action} phone of {name}: {reason}")
+        raise HomeAssistantError(f"Could not ring phone of {name}: {reason}")
 
     async def get_raw_member_data(
         self, mid: MemberID

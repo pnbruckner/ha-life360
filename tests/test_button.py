@@ -43,17 +43,14 @@ def _requests(mock: MagicMock) -> list:
     ]
 
 
-async def _ring(crd: SimpleNamespace, **kwargs) -> None:
-    await CirclesMembersDataUpdateCoordinator.ring_member_phone(crd, "mid", **kwargs)
+async def _ring(crd: SimpleNamespace) -> None:
+    await CirclesMembersDataUpdateCoordinator.ring_member_phone(crd, "mid")
 
 
-@pytest.mark.parametrize(
-    ("stop", "kind"), [(False, "findPhone"), (True, "findPhoneCancel")]
-)
-async def test_request(MockLife360: MagicMock, stop: bool, kind: str) -> None:
+async def test_request(MockLife360: MagicMock) -> None:
     """Test one request of correct type is sent, without library retries."""
-    await _ring(_coordinator(["a", "b"]), stop=stop)
-    assert _requests(MockLife360) == [("cid", "mid", {"type": kind})]
+    await _ring(_coordinator(["a", "b"]))
+    assert _requests(MockLife360) == [("cid", "mid", {"type": "findPhone"})]
     assert MockLife360.mock_calls[0].args[1] == 0
 
 
@@ -107,8 +104,8 @@ async def test_errors(MockLife360: MagicMock, exc, attempts: int, raises: bool) 
     ],
     indirect=True,
 )
-async def test_buttons(hass: HomeAssistant, MockLife360: MagicMock) -> None:
-    """Test buttons are created, send nothing by themselves, and work when pressed."""
+async def test_button(hass: HomeAssistant, MockLife360: MagicMock) -> None:
+    """Test button is created, sends nothing by itself, and works when pressed."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=Life360ConfigFlow.VERSION,
@@ -121,13 +118,10 @@ async def test_buttons(hass: HomeAssistant, MockLife360: MagicMock) -> None:
     await hass.async_block_till_done()
 
     assert _requests(MockLife360) == []
-    for entity_id, kind in (
-        ("button.life360_first1_last1_ring_phone", "findPhone"),
-        ("button.life360_first1_last1_stop_ringing_phone", "findPhoneCancel"),
-    ):
-        assert hass.states.get(entity_id)
-        await hass.services.async_call(
-            "button", "press", {"entity_id": entity_id}, blocking=True
-        )
-        assert _requests(MockLife360)[-1] == ("cid1", "mid1", {"type": kind})
-    assert len(_requests(MockLife360)) == 2
+    assert len(hass.states.async_entity_ids("button")) == 1
+    entity_id = "button.life360_first1_last1_ring_phone"
+    assert hass.states.get(entity_id)
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id}, blocking=True
+    )
+    assert _requests(MockLife360) == [("cid1", "mid1", {"type": "findPhone"})]

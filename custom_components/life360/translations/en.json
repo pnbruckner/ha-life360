@@ -80,9 +80,6 @@
         "button": {
             "ring_phone": {
                 "name": "Life360 {name} ring phone"
-            },
-            "stop_ringing_phone": {
-                "name": "Life360 {name} stop ringing phone"
             }
         },
         "device_tracker": {
