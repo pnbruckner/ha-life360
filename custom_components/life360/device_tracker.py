@@ -31,10 +31,12 @@ from homeassistant.util.unit_system import METRIC_SYSTEM
 from .const import (
     ATTR_ADDRESS,
     ATTR_AT_LOC_SINCE,
+    ATTR_CATEGORY,
     ATTR_DRIVING,
     ATTR_IGNORED_UPDATE_REASONS,
     ATTR_LAST_SEEN,
     ATTR_PLACE,
+    ATTR_PROVIDER,
     ATTR_REASON,
     ATTR_SPEED,
     ATTR_WIFI_ON,
@@ -44,6 +46,11 @@ from .const import (
     STATE_DRIVING,
 )
 from .coordinator import L360ConfigEntry, MemberDataUpdateCoordinator
+from .devices import (
+    DeviceID,
+    DevicesDataUpdateCoordinator,
+    async_setup_device_entities,
+)
 from .helpers import ConfigOptions, MemberData, MemberID, NoLocReason
 
 _LOGGER = logging.getLogger(__name__)
@@ -105,6 +112,8 @@ async def async_setup_entry(
     entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_UPDATE_LOCATION, update_location)
     )
+
+    async_setup_device_entities(hass, entry, async_add_entities, Life360DevTracker)
 
 
 class Life360DeviceTracker(
@@ -420,3 +429,90 @@ class Life360DeviceTracker(
 
         # Re-process current data.
         self._handle_coordinator_update(config_changed=True)
+
+
+class Life360DevTracker(CoordinatorEntity[DevicesDataUpdateCoordinator], TrackerEntity):
+    """Life360 Device Tracker for a device that is not a Member (e.g., pet tracker.)"""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_unique_id: DeviceID
+
+    def __init__(
+        self, coordinator: DevicesDataUpdateCoordinator, did: DeviceID
+    ) -> None:
+        """Initialize Life360 Entity."""
+        super().__init__(coordinator)
+        self._attr_unique_id = did
+        self._data = coordinator.data[did]
+        self._update_basic_attrs()
+
+    @property
+    @override
+    def force_update(self) -> bool:
+        """Return True if state updates should be forced.
+
+        Overridden because CoordinatorEntity sets `should_poll` to False,
+        which causes TrackerEntity to set `force_update` to True.
+        """
+        return False
+
+    @property
+    @override
+    def location_accuracy(self) -> float:
+        """Return the location accuracy of the device.
+
+        Value in meters.
+        """
+        if not self._data.loc:
+            return 0
+        return self._data.loc.gps_accuracy
+
+    @property
+    @override
+    def latitude(self) -> float | None:
+        """Return latitude value of the device."""
+        if not self._data.loc:
+            return None
+        return self._data.loc.latitude
+
+    @property
+    @override
+    def longitude(self) -> float | None:
+        """Return longitude value of the device."""
+        if not self._data.loc:
+            return None
+        return self._data.loc.longitude
+
+    @property
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any] | None:
+        """Return entity specific state attributes."""
+        attrs: dict[str, Any] = {}
+        if loc := self._data.loc:
+            attrs[ATTR_BATTERY_CHARGING] = loc.battery_charging
+            attrs[ATTR_BATTERY_LEVEL] = loc.battery_level
+        attrs[ATTR_CATEGORY] = self._data.details.category
+        if loc:
+            attrs[ATTR_LAST_SEEN] = loc.last_seen and dt_util.as_local(loc.last_seen)
+        attrs[ATTR_PROVIDER] = self._data.details.provider
+        if loc:
+            attrs[ATTR_WIFI_ON] = loc.wifi_on
+        return attrs
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        # Device may no longer be available, but we haven't been removed yet.
+        if (data := self.coordinator.data.get(self._attr_unique_id)) is None:
+            return
+        if data == self._data:
+            return
+        self._data = data
+        self._update_basic_attrs()
+        super()._handle_coordinator_update()
+
+    def _update_basic_attrs(self) -> None:
+        """Update basic attributes."""
+        self._attr_name = f"Life360 {self._data.details.name}"
+        self._attr_entity_picture = self._data.details.entity_picture

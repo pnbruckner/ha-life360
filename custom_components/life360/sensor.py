@@ -17,6 +17,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ATTRIBUTION, SIGNAL_MEMBERS_CHANGED
 from .coordinator import L360ConfigEntry, MemberDataUpdateCoordinator
+from .devices import (
+    DeviceID,
+    DevicesDataUpdateCoordinator,
+    async_setup_device_entities,
+)
 from .helpers import MemberData, MemberID
 
 
@@ -51,6 +56,8 @@ async def async_setup_entry(
     entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_MEMBERS_CHANGED, async_process_data)
     )
+
+    async_setup_device_entities(hass, entry, async_add_entities, Life360DevBatLvlSensor)
 
 
 class Life360Sensor(CoordinatorEntity[MemberDataUpdateCoordinator], SensorEntity, ABC):
@@ -98,3 +105,41 @@ class Life360BatLvlSensor(Life360Sensor):
         if not (loc := data.loc):
             return None
         return loc.battery_level
+
+
+class Life360DevBatLvlSensor(
+    CoordinatorEntity[DevicesDataUpdateCoordinator], SensorEntity
+):
+    """Life360 Battery Level Sensor for a device that is not a Member."""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_has_entity_name = True
+    _attr_translation_key = "bat_lvl"
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfRatio.PERCENTAGE
+
+    def __init__(
+        self, coordinator: DevicesDataUpdateCoordinator, did: DeviceID
+    ) -> None:
+        """Initialize Life360 Sensor."""
+        super().__init__(coordinator)
+        self._did = did
+        self._attr_unique_id = f"{did}-{self._attr_translation_key}"
+        self._update_data()
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        # Device may no longer be available, but we haven't been removed yet.
+        if self._did not in self.coordinator.data:
+            return
+        self._update_data()
+        super()._handle_coordinator_update()
+
+    def _update_data(self) -> None:
+        """Update from data values."""
+        data = self.coordinator.data[self._did]
+        self._attr_translation_placeholders = {"name": data.details.name}
+        self._attr_native_value = data.loc.battery_level if data.loc else None

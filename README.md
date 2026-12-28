@@ -163,6 +163,37 @@ Copy the value from LIFE360_AUTH_TOKEN and enter it into the corresponding box o
 (Note that the "Token type" is almost certainly "Bearer", so leave that default value as-is.)
 You can put whatever you want in the "Account identifier" box.
 
+## Pet Trackers
+
+Jiobit pet trackers that have been added to Life360 are not Circle Members, so they are retrieved separately.
+Each one gets a Device Tracker entity, named `device_tracker.life360_<name>`,
+and a battery level sensor, named `sensor.life360_<name>_battery_level`.
+
+The tracker entity has the following attributes, in addition to the usual `latitude`, `longitude` & `gps_accuracy`:
+
+Attribute | Description
+-|-
+`battery_charging` | Tracker is charging (`true`/`false`.)
+`battery_level` | Battery level (0.0 – 100.0).
+`category` | Life360's category for the device (e.g., `PET`.)
+`last_seen` | Date and time when Life360 last received a location from the tracker.
+`provider` | Life360's name for the kind of device (i.e., `jiobit`.)
+`wifi_on` | Tracker is connected to Wi-Fi (`true`/`false`.)
+
+The list of trackers is retrieved when the integration is loaded, and every six hours after that.
+Their locations are checked every two minutes.
+Note that a tracker may itself only report to Life360 occasionally, e.g., while it is at home and connected to Wi-Fi.
+
+This uses Life360 server endpoints that are, like the rest of the API, undocumented & unsupported.
+If the server refuses these requests, the integration will stop making them for a while;
+Member tracking is not affected.
+
+The `life360.update_location` service, and the GPS accuracy and driving options, do not apply to pet trackers.
+Other Life360 devices (e.g., Tile trackers) are not currently supported.
+
+When DEBUG message verbosity is set to 2 or higher, the server's replies for pet trackers are written to the log
+without the usual redactions (e.g., of location), so check logs before sharing them.
+
 ## Versions
 
 This custom integration supports HomeAssistant versions 2026.7 or newer.

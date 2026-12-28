@@ -9,7 +9,7 @@ from enum import Enum, auto
 from functools import partial
 import logging
 from math import ceil
-from typing import Any, TypeVar, TypeVarTuple, cast, override
+from typing import TYPE_CHECKING, Any, TypeVar, TypeVarTuple, cast, override
 
 from aiohttp import ClientSession
 from life360 import Life360Error, LoginError, NotFound, NotModified, RateLimited
@@ -45,6 +45,9 @@ from .helpers import (
     NoLocReason,
     get_session,
 )
+
+if TYPE_CHECKING:
+    from .devices import DevicesDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -120,6 +123,12 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
         if aid not in self._acct_data:
             return True
         return self._acct_data[aid].online
+
+    def acct_api(self, aid: AccountID) -> helpers.Life360 | None:
+        """Return account's API object, or None if account is not usable."""
+        if (acct := self._acct_data.get(aid)) is None or acct.failed.is_set():
+            return None
+        return acct.api
 
     @cached_property
     def mem_circles(self) -> dict[MemberID, set[CircleID]]:
@@ -815,6 +824,7 @@ class L360Coordinators:
 
     coordinator: CirclesMembersDataUpdateCoordinator
     mem_coordinator: dict[MemberID, MemberDataUpdateCoordinator]
+    dev_coordinator: "DevicesDataUpdateCoordinator"
 
 
 L360ConfigEntry = ConfigEntry[L360Coordinators]

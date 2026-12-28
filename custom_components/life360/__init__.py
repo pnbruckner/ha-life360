@@ -31,6 +31,7 @@ from .coordinator import (
     L360Coordinators,
     MemberDataUpdateCoordinator,
 )
+from .devices import DevicesDataUpdateCoordinator
 from .helpers import Life360Store, MemberID
 
 # Needed only if setup or async_setup exists.
@@ -86,7 +87,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: L360ConfigEntry) -> bool
     coordinator = CirclesMembersDataUpdateCoordinator(hass, entry, store)
     await coordinator.async_config_entry_first_refresh()
     mem_coordinator: dict[MemberID, MemberDataUpdateCoordinator] = {}
-    entry.runtime_data = L360Coordinators(coordinator, mem_coordinator)
+    dev_coordinator = DevicesDataUpdateCoordinator(hass, entry, coordinator)
+    entry.runtime_data = L360Coordinators(coordinator, mem_coordinator, dev_coordinator)
 
     # TODO: Should this hold a lock to make sure one update finishes before another can
     #       start?
@@ -120,6 +122,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: L360ConfigEntry) -> bool
 
     process_data()
     entry.async_on_unload(coordinator.async_add_listener(process_data))
+
+    # Devices (e.g., pet trackers) are not needed to finish setup, so get them in the
+    # background. The platforms add & remove entities as the data changes.
+    entry.async_create_background_task(
+        hass, dev_coordinator.async_refresh(), "Get devices"
+    )
+    entry.async_on_unload(
+        coordinator.async_add_listener(dev_coordinator.circles_updated)
+    )
     return True
 
 
@@ -133,6 +144,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: L360ConfigEntry) -> boo
     # them a chance to shutdown the background tasks themselves.
     await asyncio.gather(
         entry.runtime_data.coordinator.async_shutdown(),
+        entry.runtime_data.dev_coordinator.async_shutdown(),
         *(
             mem_crd.async_shutdown()
             for mem_crd in entry.runtime_data.mem_coordinator.values()
