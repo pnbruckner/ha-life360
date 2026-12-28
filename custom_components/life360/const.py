@@ -18,9 +18,11 @@ UPDATE_INTERVAL = timedelta(seconds=5)
 
 ATTR_ADDRESS = "address"
 ATTR_AT_LOC_SINCE = "at_loc_since"
+ATTR_CATEGORY = "category"
 ATTR_DRIVING = "driving"
 ATTR_LAST_SEEN = "last_seen"
 ATTR_PLACE = "place"
+ATTR_PROVIDER = "provider"
 ATTR_REASON = "reason"
 ATTR_SPEED = "speed"
 ATTR_WIFI_ON = "wifi_on"
