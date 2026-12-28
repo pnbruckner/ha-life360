@@ -36,6 +36,11 @@ CONF_SHOW_DRIVING = "driving"
 CONF_TOKEN_TYPE = "token_type"
 CONF_VERBOSITY = "verbosity"
 
+# Member request type used by the Life360 app's "Ring My Phone" feature.
+REQUEST_RING_PHONE = "findPhone"
+# Value of "error-code" in the response when no more rings are allowed for now.
+ERROR_CODE_RING_LIMIT = "find-phone-daily-limit"
+
 SERVICE_UPDATE_LOCATION = "update_location"
 
 SIGNAL_ACCT_STATUS = "life360_acct_status"

@@ -77,6 +77,11 @@
         }
     },
     "entity": {
+        "button": {
+            "ring_phone": {
+                "name": "Life360 {name} ring phone"
+            }
+        },
         "device_tracker": {
             "tracker": {
                 "state": {

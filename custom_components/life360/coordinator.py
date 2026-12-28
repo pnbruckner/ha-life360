@@ -7,16 +7,20 @@ from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import partial
+from http import HTTPStatus
+import json
 import logging
 from math import ceil
 from typing import Any, TypeVar, TypeVarTuple, cast, override
 
-from aiohttp import ClientSession
+from aiohttp import ClientError, ClientSession
 from life360 import Life360Error, LoginError, NotFound, NotModified, RateLimited
+from life360.const import HOST, USER_AGENT
 from propcache.api import cached_property
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -26,9 +30,11 @@ from . import helpers
 from .const import (
     COMM_MAX_RETRIES,
     DOMAIN,
+    ERROR_CODE_RING_LIMIT,
     LOGIN_ERROR_RETRY_DELAY,
     LTD_LOGIN_ERROR_RETRY_DELAY,
     MAX_LTD_LOGIN_ERROR_RETRIES,
+    REQUEST_RING_PHONE,
     SIGNAL_ACCT_STATUS,
     UPDATE_INTERVAL,
 )
@@ -166,6 +172,76 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
                     return
 
         _LOGGER.error("Could not update location of %s", name)
+
+    async def ring_member_phone(self, mid: MemberID) -> None:
+        """Ring Member's phone.
+
+        Life360 only allows a few rings per day, and a late ring would be confusing, so
+        never retry a request that might have been accepted. Also, the reason a request
+        was refused is only in the body of the response, which the life360 package does
+        not provide. So make the request directly.
+        """
+        if mid not in self.data.mem_details:
+            raise HomeAssistantError("Member is no longer available")
+        name = self.data.mem_details[mid].name
+
+        reason = "no enabled account can access Member"
+        # Start with the largest Circle, since a Member might also be alone in one.
+        for cid in sorted(
+            self.mem_circles[mid],
+            key=lambda cid: len(self.data.circles[cid].mids),
+            reverse=True,
+        ):
+            for aid in self.data.circles[cid].aids:
+                acct = self._acct_data.get(aid)
+                if acct is None or acct.failed.is_set():
+                    continue
+                try:
+                    async with acct.session.post(
+                        f"https://{HOST}/v3/circles/{cid}/members/{mid}/request",
+                        data={"type": REQUEST_RING_PHONE},
+                        headers={
+                            "accept": "application/json",
+                            "authorization": cast(str, acct.api.authorization),
+                            "user-agent": USER_AGENT,
+                        },
+                    ) as resp:
+                        if resp.ok:
+                            return
+                        status = resp.status
+                        text = await resp.text()
+                except (ClientError, TimeoutError) as exc:
+                    raise HomeAssistantError(
+                        f"Could not ring phone of {name}: "
+                        f"error communicating with Life360 ({type(exc).__name__})"
+                    ) from exc
+
+                error: dict[str, Any] = {}
+                with suppress(ValueError):
+                    if isinstance(data := json.loads(text), dict):
+                        error = data
+                code = error.get("error-code")
+                # Server provides message in the language of the account.
+                reason = error.get("errorMessage") or f"Life360 error {status}"
+                _LOGGER.debug("Ring request refused: %i, %s: %s", status, code, reason)
+
+                if (
+                    status == HTTPStatus.TOO_MANY_REQUESTS
+                    or code == ERROR_CODE_RING_LIMIT
+                ):
+                    raise HomeAssistantError(
+                        f"Could not ring phone of {name}: "
+                        "Life360's limit for ringing phones has been reached, "
+                        "which can take up to 24 hours to reset"
+                    )
+                if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                    # Might have been accepted, so do not try again.
+                    raise HomeAssistantError(
+                        f"Could not ring phone of {name}: {reason}"
+                    )
+                # Definitely refused, so safe to try another Circle or account.
+
+        raise HomeAssistantError(f"Could not ring phone of {name}: {reason}")
 
     async def get_raw_member_data(
         self, mid: MemberID
