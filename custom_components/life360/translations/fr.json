@@ -1,0 +1,23 @@
+{
+    "entity": {
+        "button": {
+            "ring_phone": {
+                "name": "Faire sonner le téléphone de {name} (Life360)"
+            },
+            "stop_phone_ring": {
+                "name": "Arrêter la sonnerie du téléphone de {name} (Life360)"
+            }
+        }
+    },
+    "exceptions": {
+        "phone_ring_no_account": {
+            "message": "Aucun compte Life360 configuré n’est disponible pour cette commande."
+        },
+        "phone_ring_rate_limited": {
+            "message": "Life360 limite les commandes de sonnerie. Réessayez plus tard."
+        },
+        "phone_ring_failed": {
+            "message": "Life360 n’a pas pu exécuter la commande de sonnerie. {reason}"
+        }
+    }
+}

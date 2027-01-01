@@ -167,6 +167,21 @@ You can put whatever you want in the "Account identifier" box.
 
 This custom integration supports HomeAssistant versions 2026.7 or newer.
 
+## Ring a member's phone
+
+Life360 adds **Ring phone** and **Stop phone ring** buttons for each discovered
+member. Press a button in Home Assistant or target it with the `button.press`
+action in an automation. Life360 applies the member's ringing permissions and
+its daily limit of three ring requests across all Circles.
+
+The integration uses the configured account and Circle. If several pairs can
+reach the member, it picks the first pair by Circle ID and account identifier
+and reuses it when stopping a ring started from Home Assistant.
+
+Both buttons send a form-encoded POST to
+`https://api-cloudfront.life360.com/v3/circles/{circleId}/members/{memberId}/request`.
+The `type` field is `findPhone` to ring and `findPhoneCancel` to stop.
+
 ## Services
 
 ### `life360.update_location`

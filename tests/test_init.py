@@ -7,7 +7,9 @@ from functools import partial
 from itertools import chain, repeat
 import re
 from typing import Any, Self, cast
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import ClientConnectionError
 from custom_components.life360.config_flow import Life360ConfigFlow
 from custom_components.life360.const import (
     ATTR_REASON,
@@ -17,7 +19,7 @@ from custom_components.life360.const import (
     UPDATE_INTERVAL,
 )
 from custom_components.life360.helpers import AccountID, ConfigOptions, MemberID
-from life360 import LoginError
+from life360 import Life360, LoginError
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -27,6 +29,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from homeassistant import config_entries
 from homeassistant.components.binary_sensor import DOMAIN as BS_DOMAIN
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.device_tracker import (
     ATTR_IN_ZONES,
     ATTR_SOURCE_TYPE,
@@ -45,6 +48,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import slugify
@@ -342,6 +346,67 @@ async def test_circles_members_no_loc(
 
     # Check that Circles & Members have been written to storage.
     assert_stored_data(hass_storage, circles, members)
+
+
+@pytest.mark.parametrize(
+    "MockLife360",
+    [
+        {
+            "Account 1": {
+                "get_circles": repeat([cir1]),
+                "get_circle_members": repeat([mem1]),
+                "get_circle_member": repeat(mem1),
+            }
+        },
+    ],
+    indirect=True,
+)
+async def test_phone_ring_buttons(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    MockLife360: MagicMock,
+) -> None:
+    """Press both buttons and check the authenticated request and retry behavior."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=Life360ConfigFlow.VERSION, options=cfg_options(1)
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mid = mem1["id"]
+    ring = entity_registry.async_get_entity_id(BUTTON_DOMAIN, DOMAIN, f"{mid}-ring_phone")
+    stop = entity_registry.async_get_entity_id(
+        BUTTON_DOMAIN, DOMAIN, f"{mid}-stop_phone_ring"
+    )
+    assert ring and stop
+
+    session = MockLife360.call_args_list[0].args[0]
+    reply = MagicMock(status=200, headers={})
+    reply.json = AsyncMock(return_value={"requestId": "request1", "isPollable": "0"})
+    post = AsyncMock(side_effect=[reply, reply, ClientConnectionError("offline")])
+    with (
+        patch("custom_components.life360.helpers.Life360", Life360),
+        patch.object(session, "post", post),
+    ):
+        for entity_id in (ring, stop):
+            await hass.services.async_call(
+                BUTTON_DOMAIN, "press", {"entity_id": entity_id}, blocking=True
+            )
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                BUTTON_DOMAIN, "press", {"entity_id": ring}, blocking=True
+            )
+        assert err.value.translation_key == "phone_ring_failed"
+
+    assert post.await_count == 3
+    url = f"https://api-cloudfront.life360.com/v3/circles/{cir1['id']}/members/{mid}/request"
+    for request, action in zip(
+        post.await_args_list, ("findPhone", "findPhoneCancel", "findPhone"), strict=True
+    ):
+        assert request.args == (url,)
+        assert request.kwargs["data"] == {"type": action}
+        assert request.kwargs["headers"]["authorization"] == "auth1"
 
 
 @pytest.mark.parametrize(

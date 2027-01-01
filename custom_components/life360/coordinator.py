@@ -17,6 +17,7 @@ from propcache.api import cached_property
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -166,6 +167,40 @@ class CirclesMembersDataUpdateCoordinator(DataUpdateCoordinator[CirclesMembersDa
                     return
 
         _LOGGER.error("Could not update location of %s", name)
+
+    def phone_ring_routes(self, mid: MemberID) -> list[tuple[CircleID, AccountID]]:
+        """Return usable circle and account pairs in a stable order."""
+        return [
+            (cid, aid)
+            for cid in sorted(self.mem_circles.get(mid, ()))
+            for aid in sorted(self.data.circles[cid].aids)
+            if (account := self._acct_data.get(aid)) is not None
+            and not account.failed.is_set()
+        ]
+
+    async def send_phone_ring_request(
+        self, mid: MemberID, route: tuple[CircleID, AccountID], *, stop: bool
+    ) -> None:
+        """Send a ring command once to avoid duplicate delivery after a timeout."""
+        cid, aid = route
+        account = self._acct_data[aid]
+        api = helpers.Life360(
+            account.session, max_retries=0, authorization=account.api.authorization
+        )
+        try:
+            await api.send_circle_member_request(
+                cid, mid, {"type": "findPhoneCancel" if stop else "findPhone"}
+            )
+        except RateLimited as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="phone_ring_rate_limited"
+            ) from err
+        except Life360Error as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="phone_ring_failed",
+                translation_placeholders={"reason": str(err)},
+            ) from err
 
     async def get_raw_member_data(
         self, mid: MemberID
@@ -753,10 +788,31 @@ class MemberDataUpdateCoordinator(DataUpdateCoordinator[MemberData]):
         self._coordinator = coordinator
         self._mid = mid
         self._member_data: dict[CircleID, MemberData] = {}
+        self._phone_ring_lock = asyncio.Lock()
+        self._phone_ring_route: tuple[CircleID, AccountID] | None = None
 
     async def update_location(self) -> None:
         """Request Member location update."""
         await self._coordinator.update_member_location(self._mid)
+
+    async def request_phone_ring(self, *, stop: bool) -> None:
+        """Send the selected command, using the initiating account for cancellation."""
+        async with self._phone_ring_lock:
+            routes = self._coordinator.phone_ring_routes(self._mid)
+            route = self._phone_ring_route if stop else None
+            if not routes or (route is not None and route not in routes):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="phone_ring_no_account"
+                )
+            route = route or routes[0]
+            if not stop:
+                # Keep the route even if the server response is lost.
+                self._phone_ring_route = route
+            await self._coordinator.send_phone_ring_request(
+                self._mid, route, stop=stop
+            )
+            if stop:
+                self._phone_ring_route = None
 
     @override
     async def _async_update_data(self) -> MemberData:

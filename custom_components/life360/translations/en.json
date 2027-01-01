@@ -77,6 +77,14 @@
         }
     },
     "entity": {
+        "button": {
+            "ring_phone": {
+                "name": "Life360 {name} ring phone"
+            },
+            "stop_phone_ring": {
+                "name": "Life360 {name} stop phone ring"
+            }
+        },
         "device_tracker": {
             "tracker": {
                 "state": {
@@ -93,6 +101,17 @@
             "bat_lvl": {
                 "name": "Life360 {name} battery level"
             }
+        }
+    },
+    "exceptions": {
+        "phone_ring_no_account": {
+            "message": "No configured Life360 account is available for this phone command."
+        },
+        "phone_ring_rate_limited": {
+            "message": "Life360 is limiting phone commands. Try again later."
+        },
+        "phone_ring_failed": {
+            "message": "Life360 could not complete the phone command. {reason}"
         }
     },
     "issues": {
